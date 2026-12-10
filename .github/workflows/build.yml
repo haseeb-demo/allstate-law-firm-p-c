@@ -1,0 +1,99 @@
+
+name: Build and Deploy Demo
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      # Checkout DEMO_BASE into a temporary directory.
+      - name: Clone DEMO_BASE
+        env:
+          DEMO_BASE_REPO: "gitlab.com/cxo/nuxt-base-site"
+          DEMO_BASE_URL: ${{ secrets.DEMO_BASE_URL }}
+          DEMO_BASE_USERNAME: ${{ secrets.DEMO_BASE_USERNAME }}
+          DEMO_BASE_TOKEN: ${{ secrets.DEMO_BASE_TOKEN }}
+        run: |
+          git clone \
+            --depth 1 \
+            --branch main \
+            "https://${DEMO_BASE_REPO}.git" \
+            demo-base
+
+      # Checkout the current DEMO_REPO.
+      - name: Checkout DEMO_REPO
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: demo-repo
+
+      # Copy DEMO_BASE contents into the workspace root.
+      - name: Setup project root
+        shell: bash
+        run: |
+          shopt -s dotglob
+          cp -a demo-base/. .
+          rm -rf demo-base
+
+      # Merge DEMO_REPO/app into DEMO_BASE/app.
+      - name: Merge DEMO_REPO app
+        shell: bash
+        run: |
+          mkdir -p app
+          rsync -a demo-repo/app/ app/
+          rm -rf demo-repo
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Generate Nuxt site
+        env:
+          NUXT_APP_BASE_URL: /${{ github.event.repository.name }}/
+        run: pnpm generate
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: .output/public
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
